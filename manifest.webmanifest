@@ -1,29 +1,29 @@
 {
-  "id": "./",
-  "name": "forUs — time, together",
-  "short_name": "forUs",
-  "description": "Make a little time for us.",
-  "lang": "en",
-  "start_url": "./",
-  "scope": "./",
-  "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
-  "orientation": "any",
-  "background_color": "#120d12",
-  "theme_color": "#120d12",
-  "categories": ["lifestyle", "productivity"],
-  "icons": [
-    {
-      "src": "assets/icons/forus.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "assets/icons/forus.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "maskable"
-    }
-  ]
+    "id": "forus.fwh.is",
+    "name": "forUs — time, together",
+    "short_name": "forUs",
+    "description": "Make a little time for us.",
+    "lang": "en",
+    "start_url": "https://forus.fwh.is",
+    "scope": "./",
+    "display": "standalone",
+    "display_override": ["standalone", "minimal-ui"],
+    "orientation": "any",
+    "background_color": "#120d12",
+    "theme_color": "#120d12",
+    "categories": ["lifestyle", "productivity"],
+    "icons": [
+        {
+            "src": "assets/icons/forus.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any"
+        },
+        {
+            "src": "assets/icons/forus.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "maskable"
+        }
+    ]
 }

@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
@@ -49,13 +50,85 @@ function db(): PDO
     static $pdo = null;
     if ($pdo instanceof PDO) return $pdo;
     $config = require __DIR__ . '/config.php';
+    foreach (['db_host', 'db_name', 'db_user', 'db_password'] as $key) {
+        if (empty($config[$key])) throw new RuntimeException('Database credentials are not configured.');
+    }
     $dsn = 'mysql:host=' . $config['db_host'] . ';dbname=' . $config['db_name'] . ';charset=utf8mb4';
     $pdo = new PDO($dsn, $config['db_user'], $config['db_password'], [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES => true,
     ]);
+    ensure_schema($pdo);
     return $pdo;
+}
+
+function ensure_schema(PDO $pdo): void
+{
+    $requiredTables = ['users', 'auth_sessions', 'auth_rate_limits', 'couples', 'couple_members', 'tasks', 'focus_sessions'];
+    $tableCount = static function () use ($pdo, $requiredTables): int {
+        $marks = implode(',', array_fill(0, count($requiredTables), '?'));
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN (' . $marks . ')');
+        $stmt->execute($requiredTables);
+        return (int)$stmt->fetchColumn();
+    };
+    if ($tableCount() === count($requiredTables)) return;
+
+    $lockName = 'forus_schema_' . substr(hash('sha256', (string)$pdo->query('SELECT DATABASE()')->fetchColumn()), 0, 40);
+    $lockStmt = $pdo->prepare('SELECT GET_LOCK(?, 15)');
+    $lockStmt->execute([$lockName]);
+    if ((int)$lockStmt->fetchColumn() !== 1) {
+        throw new RuntimeException('Schema initialization lock could not be acquired.');
+    }
+
+    try {
+        if ($tableCount() === count($requiredTables)) return;
+        $schemaPath = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'SCHEMA.sql';
+        if (!is_readable($schemaPath)) throw new RuntimeException('SCHEMA.sql is missing from the project root.');
+        $sql = file_get_contents($schemaPath);
+        if ($sql === false || trim($sql) === '') throw new RuntimeException('SCHEMA.sql is empty or unreadable.');
+        $sql = preg_replace('/^\s*--.*$/m', '', $sql) ?? $sql;
+        foreach (explode(';', $sql) as $statement) {
+            $statement = trim($statement);
+            if ($statement !== '') $pdo->exec($statement);
+        }
+        if ($tableCount() !== count($requiredTables)) {
+            throw new RuntimeException('Schema initialization did not create all required tables.');
+        }
+    } finally {
+        try {
+            $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+            $release->execute([$lockName]);
+        } catch (Throwable $ignored) {
+            // The connection releases the advisory lock when it closes.
+        }
+    }
+}
+
+function public_error(Throwable $error): string
+{
+    if ($error instanceof RuntimeException && $error->getMessage() === 'Database credentials are not configured.') {
+        return 'Database setup is incomplete. Add the InfinityFree credentials to backend/config.local.php.';
+    }
+    if ($error instanceof RuntimeException && str_contains($error->getMessage(), 'SCHEMA.sql')) {
+        return 'The database schema could not be initialized. Make sure SCHEMA.sql was uploaded beside index.html and the database user can create tables.';
+    }
+    if ($error instanceof RuntimeException && str_contains($error->getMessage(), 'Schema initialization lock')) {
+        return 'The database is busy initializing forUs. Wait a few seconds and try again.';
+    }
+    if ($error instanceof PDOException) {
+        $info = is_array($error->errorInfo ?? null) ? $error->errorInfo : [];
+        $driverCode = (int)($info[1] ?? 0);
+        $state = (string)($info[0] ?? $error->getCode());
+        return match ($driverCode) {
+            1044, 1045 => 'Database access was rejected. Check the database username, password, and permissions in backend/config.local.php.',
+            1049 => 'The configured database name was not found. Check the database name in backend/config.local.php.',
+            2002, 2003, 2005 => 'The database server could not be reached. Check the MySQL host shown in InfinityFree.',
+            1054, 1146 => 'The existing database schema is out of date. Back up the database, then import the current SCHEMA.sql in phpMyAdmin.',
+            default => 'A database operation failed (SQLSTATE ' . preg_replace('/[^A-Z0-9]/i', '', $state) . ', code ' . $driverCode . '). Check backend/config.local.php and the imported schema.',
+        };
+    }
+    return 'The PHP backend encountered an internal error (' . get_class($error) . '). Check the hosting PHP error log.';
 }
 
 function current_user(PDO $pdo, array $request): array
@@ -135,15 +208,23 @@ function list_sessions(PDO $pdo, array $user, string $from = '', string $to = ''
         $where .= ' OR s.couple_id = :cid';
         $params[':cid'] = $couple['id'];
     }
-    if ($from !== '') { $where = '(' . $where . ') AND s.started_at >= :from_date'; $params[':from_date'] = $from . ' 00:00:00'; }
-    if ($to !== '') { $where = '(' . $where . ') AND s.started_at <= :to_date'; $params[':to_date'] = $to . ' 23:59:59'; }
+    if ($from !== '') {
+        $where = '(' . $where . ') AND s.started_at >= :from_date';
+        $params[':from_date'] = $from . ' 00:00:00';
+    }
+    if ($to !== '') {
+        $where = '(' . $where . ') AND s.started_at <= :to_date';
+        $params[':to_date'] = $to . ' 23:59:59';
+    }
     $stmt = $pdo->prepare('SELECT s.* FROM focus_sessions s WHERE ' . $where . ' ORDER BY s.started_at DESC LIMIT 1000');
     $stmt->execute($params);
     $sessions = [];
     foreach ($stmt->fetchAll() as $row) {
         $sessions[] = [
-            'id' => (string)$row['id'], 'taskId' => $row['task_id'] === null ? null : (string)$row['task_id'],
-            'taskTitle' => $row['task_title'], 'note' => $row['note'],
+            'id' => (string)$row['id'],
+            'taskId' => $row['task_id'] === null ? null : (string)$row['task_id'],
+            'taskTitle' => $row['task_title'],
+            'note' => $row['note'],
             'startedAt' => str_replace(' ', 'T', $row['started_at']) . 'Z',
             'endedAt' => $row['ended_at'] ? str_replace(' ', 'T', $row['ended_at']) . 'Z' : null,
             'durationSeconds' => (int)$row['duration_seconds'],
@@ -184,9 +265,14 @@ function task_row_for_user(PDO $pdo, array $user, string $id): ?array
     $couple = couple_info($pdo, (int)$user['id']);
     $sql = 'SELECT * FROM tasks WHERE id = ? AND (created_by_user_id = ?';
     $params = [(int)$id, (int)$user['id']];
-    if ($couple) { $sql .= ' OR (couple_id = ? AND (assigned_to_user_id = ? OR assigned_to_user_id IS NULL))'; $params[] = $couple['id']; $params[] = (int)$user['id']; }
+    if ($couple) {
+        $sql .= ' OR (couple_id = ? AND (assigned_to_user_id = ? OR assigned_to_user_id IS NULL))';
+        $params[] = $couple['id'];
+        $params[] = (int)$user['id'];
+    }
     $sql .= ') LIMIT 1';
-    $stmt = $pdo->prepare($sql); $stmt->execute($params);
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
     return $stmt->fetch() ?: null;
 }
 
@@ -223,11 +309,20 @@ function join_couple(PDO $pdo, int $userId, string $code): array
         $stmt = $pdo->prepare('SELECT id, created_by_user_id FROM couples WHERE invite_code = ? FOR UPDATE');
         $stmt->execute([$code]);
         $couple = $stmt->fetch();
-        if (!$couple) { $pdo->rollBack(); fail(404, 'That couple code was not found.'); }
-        if ((int)$couple['created_by_user_id'] === $userId) { $pdo->rollBack(); fail(422, 'You cannot connect your own code.'); }
+        if (!$couple) {
+            $pdo->rollBack();
+            fail(404, 'That couple code was not found.');
+        }
+        if ((int)$couple['created_by_user_id'] === $userId) {
+            $pdo->rollBack();
+            fail(422, 'You cannot connect your own code.');
+        }
         $countStmt = $pdo->prepare('SELECT COUNT(*) FROM couple_members WHERE couple_id = ?');
         $countStmt->execute([(int)$couple['id']]);
-        if ((int)$countStmt->fetchColumn() >= 2) { $pdo->rollBack(); fail(409, 'That couple code has already been used.'); }
+        if ((int)$countStmt->fetchColumn() >= 2) {
+            $pdo->rollBack();
+            fail(409, 'That couple code has already been used.');
+        }
         $pdo->prepare('INSERT INTO couple_members (couple_id, user_id) VALUES (?, ?)')->execute([(int)$couple['id'], $userId]);
         $pdo->prepare('UPDATE couples SET connected_at = UTC_TIMESTAMP() WHERE id = ?')->execute([(int)$couple['id']]);
         $pdo->commit();
@@ -269,7 +364,8 @@ try {
                 fail(401, 'The email, question, or answer did not match.');
             }
             $pdo->prepare('UPDATE users SET display_name = ?, device_name = ? WHERE id = ?')->execute([$name, $device, (int)$user['id']]);
-            $user['display_name'] = $name; $user['device_name'] = $device;
+            $user['display_name'] = $name;
+            $user['device_name'] = $device;
         } else {
             $stmt = $pdo->prepare('INSERT INTO users (email, display_name, device_name, shared_question, shared_answer_hash) VALUES (?, ?, ?, ?, ?)');
             $stmt->execute([$email, $name, $device, $question, password_hash($answer, PASSWORD_DEFAULT)]);
@@ -348,7 +444,8 @@ try {
             $stmt = $pdo->prepare('UPDATE focus_sessions SET ended_at = UTC_TIMESTAMP(), duration_seconds = TIMESTAMPDIFF(SECOND, started_at, UTC_TIMESTAMP()) WHERE id = ? AND user_id = ? AND ended_at IS NULL');
             $stmt->execute([(int)$id, (int)$user['id']]);
             if ($stmt->rowCount() === 0) {
-                $check = $pdo->prepare('SELECT id FROM focus_sessions WHERE id = ? AND user_id = ?'); $check->execute([(int)$id, (int)$user['id']]);
+                $check = $pdo->prepare('SELECT id FROM focus_sessions WHERE id = ? AND user_id = ?');
+                $check->execute([(int)$id, (int)$user['id']]);
                 if (!$check->fetch()) fail(404, 'Session not found.');
             }
             success(['sessionId' => $id, 'stopped' => true]);
@@ -374,7 +471,10 @@ try {
                     $pdo->prepare('INSERT INTO focus_sessions (couple_id, user_id, task_title, note, started_at, ended_at, duration_seconds) VALUES (?, ?, ?, ?, ?, ?, ?)')->execute([$couple['id'] ?? null, (int)$user['id'], $title ?: 'Just being here', $note, gmdate('Y-m-d H:i:s', $started), gmdate('Y-m-d H:i:s', $ended), min(86400, $ended - $started)]);
                 }
                 $pdo->commit();
-            } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $e;
+            }
             success(['imported' => true]);
         case 'data.reset':
             $pdo->beginTransaction();
@@ -388,6 +488,7 @@ try {
     }
 } catch (Throwable $e) {
     if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-    error_log('forUs API error: ' . $e->getMessage());
-    fail(500, 'Something went wrong. Please try again.');
+    $reference = substr(bin2hex(random_bytes(8)), 0, 10);
+    error_log('forUs API error [' . $reference . ']: ' . $e->getMessage());
+    fail(500, public_error($e) . ' Reference: ' . $reference);
 }

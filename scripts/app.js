@@ -17,7 +17,18 @@
 
   function readState() { try { return { ...initial, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { ...initial }; } }
   function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
-  function toast(message) { const node = $('#toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toastId); toastId = setTimeout(() => node.classList.remove('show'), 2600); }
+  function showFeedback(message, kind = 'error') {
+    const banner = $('#feedback-banner');
+    $('#feedback-message').textContent = message;
+    banner.classList.toggle('warning', kind === 'warning');
+    banner.hidden = false;
+  }
+  function hideFeedback() { $('#feedback-banner').hidden = true; }
+  function toast(message) {
+    const isError = /couldn['’]t|failed:|using local copy:/i.test(message);
+    if (isError) showFeedback(message); else hideFeedback();
+    const node = $('#toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toastId); toastId = setTimeout(() => node.classList.remove('show'), 2600);
+  }
   async function api(action, payload = {}) {
     if (!config.apiUrl) return null;
     const accessToken = localStorage.getItem('forus.accessToken');
@@ -27,7 +38,14 @@
     indicator.hidden = false;
     try {
       const response = await fetch(config.apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...(accessToken ? { accessToken } : {}), ...payload }) });
-      const body = await response.json().catch(() => ({}));
+      const responseText = await response.text();
+      let body;
+      try { body = JSON.parse(responseText); }
+      catch {
+        const error = new Error(`The backend returned HTML or invalid JSON (HTTP ${response.status}). Check that backend/api.php is reachable and PHP is running.`);
+        error.status = response.status;
+        throw error;
+      }
       if (!response.ok || body.ok === false) {
         const error = new Error(body.error || `Request failed (${response.status})`);
         error.status = response.status;
@@ -52,9 +70,12 @@
       syncSnapshot().catch(error => {
         if (error.status === 401) {
           localStorage.removeItem('forus.accessToken'); state.profile = null; save(); openLogin();
-        } else {
+        } else if (!navigator.onLine || error instanceof TypeError) {
           $('#sync-label').textContent = 'Offline · saved on this device';
-          toast('You’re offline. Your saved space is still here.');
+          showFeedback('You’re offline. Your saved space is still here; changes will sync when you reconnect.', 'warning');
+        } else {
+          $('#sync-label').textContent = 'Sync needs attention';
+          showFeedback(`Could not sync your saved space: ${error.message}`);
         }
       });
     } else openLogin();
@@ -72,7 +93,7 @@
     const snapshot = await api('profile.get');
     if (!snapshot) return;
     state.profile = snapshot.profile; state.couple = snapshot.couple; state.tasks = snapshot.tasks || []; state.sessions = snapshot.sessions || [];
-    save(); render();
+    save(); render(); hideFeedback();
   }
   function openLogin() {
     if (state.profile) {
@@ -94,7 +115,10 @@
   }
   function bindPwa() {
     const installButton = $('#install-app');
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => toast('Couldn’t prepare offline mode on this browser.'));
+    $('#dismiss-feedback').addEventListener('click', hideFeedback);
+    addEventListener('error', () => showFeedback('The app hit an unexpected error. Refresh the page and try again.'));
+    addEventListener('unhandledrejection', () => showFeedback('An app request failed unexpectedly. Check your connection and try again.'));
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(error => showFeedback(`Offline installation could not start: ${error.message}. Check that /sw.js returns JavaScript, not a hosting security or error page.`, 'warning'));
     if (matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) installButton.hidden = true;
     addEventListener('beforeinstallprompt', event => {
       event.preventDefault(); installPrompt = event; installButton.hidden = false;

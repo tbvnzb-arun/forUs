@@ -17,7 +17,7 @@ forUs is a couple based online together app that allows long distance relationsh
 
 ## PHP and MySQL deployment
 
-The PHP API lives in `backend/api.php`, and the database schema is in `SCHEMA.sql`. For InfinityFree, create a MySQL database, import the schema in phpMyAdmin, add the assigned credentials to `backend/config.php`, and upload this project into `htdocs`. The frontend calls `./backend/api.php` on the same site. The PWA manifest and service worker cache the app shell for offline opening; data changes still need a network connection. See [Connections.md](Connections.md) for the endpoint contract and deployment steps.
+The PHP API lives in `backend/api.php`, and the database schema is in `SCHEMA.sql`. For InfinityFree, create a MySQL database, add the assigned credentials to `backend/config.local.php`, and upload this project into `htdocs`. The API creates missing tables automatically on its first request. The frontend calls `./backend/api.php` on the same site. The PWA manifest and service worker cache the app shell for offline opening; data changes still need a network connection. See [Connections.md](Connections.md) for the endpoint contract and deployment steps.
 
 ## UI Requirements
 
