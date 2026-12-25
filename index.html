@@ -5,8 +5,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#120d12">
+  <meta name="application-name" content="forUs">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="forUs">
   <meta name="description" content="forUs — make a little time for us.">
   <title>forUs — time, together</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icons/forus.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icons/forus.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&family=Special+Elite&display=swap" rel="stylesheet">
@@ -168,7 +175,7 @@
             <p class="eyebrow">TAKE IT WITH YOU</p>
             <h2>Your data.</h2>
             <p class="muted">Export a copy of your plans and focus history, or restore from a forUs JSON file.</p>
-            <div class="settings-actions"><button class="secondary-button" id="export-button"><i class="fa-solid fa-download"></i> Export data</button><label class="secondary-button file-label"><i class="fa-solid fa-upload"></i> Import data<input id="import-file" type="file" accept="application/json,.json" hidden></label></div><button class="text-button danger" id="reset-data">Reset my data</button>
+            <div class="settings-actions"><button class="secondary-button" id="export-button"><i class="fa-solid fa-download"></i> Export data</button><label class="secondary-button file-label"><i class="fa-solid fa-upload"></i> Import data<input id="import-file" type="file" accept="application/json,.json" hidden></label></div><button class="secondary-button install-button" id="install-app" type="button"><i class="fa-solid fa-download"></i> Install forUs</button><button class="text-button danger" id="reset-data">Reset my data</button>
           </article>
           <article class="card glass settings-card connection-settings">
             <p class="eyebrow">YOUR CONNECTION</p>

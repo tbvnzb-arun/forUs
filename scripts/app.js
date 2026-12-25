@@ -10,6 +10,7 @@
   let timerId = null;
   let toastId;
   let activeRequests = 0;
+  let installPrompt = null;
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -26,8 +27,16 @@
     indicator.hidden = false;
     try {
       const response = await fetch(config.apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...(accessToken ? { accessToken } : {}), ...payload }) });
-      const body = await response.json();
-      if (!response.ok || body.ok === false) throw new Error(body.error || `Request failed (${response.status})`);
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || body.ok === false) {
+        const error = new Error(body.error || `Request failed (${response.status})`);
+        error.status = response.status;
+        if (response.status === 401 && action !== 'auth.login') {
+          localStorage.removeItem('forus.accessToken');
+          dispatchEvent(new Event('forus:auth-expired'));
+        }
+        throw error;
+      }
       return body.data ?? body;
     } finally {
       activeRequests--;
@@ -37,15 +46,33 @@
   const offline = () => !config.apiUrl;
   function setup() {
     $('#today-label').textContent = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()).toUpperCase();
-    bindNavigation(); bindTasks(); bindTimer(); bindConnect(); bindSettings(); bindProfile(); bindDialogs();
+    bindNavigation(); bindTasks(); bindTimer(); bindConnect(); bindSettings(); bindProfile(); bindDialogs(); bindPwa();
     if (state.profile && localStorage.getItem('forus.accessToken')) {
       applyProfile(); render();
-      api('profile.get').then(snapshot => {
-        if (!snapshot) return;
-        state.profile = snapshot.profile; state.couple = snapshot.couple; state.tasks = snapshot.tasks || []; state.sessions = snapshot.sessions || []; save(); render();
-      }).catch(() => { localStorage.removeItem('forus.accessToken'); state.profile = null; save(); openLogin(); });
+      syncSnapshot().catch(error => {
+        if (error.status === 401) {
+          localStorage.removeItem('forus.accessToken'); state.profile = null; save(); openLogin();
+        } else {
+          $('#sync-label').textContent = 'Offline · saved on this device';
+          toast('You’re offline. Your saved space is still here.');
+        }
+      });
     } else openLogin();
+    addEventListener('online', () => {
+      if (!localStorage.getItem('forus.accessToken')) return;
+      syncSnapshot().then(() => toast('Your space is back in sync.')).catch(error => {
+        if (error.status === 401) { state.profile = null; save(); openLogin(); }
+      });
+    });
+    addEventListener('forus:auth-expired', () => { state.profile = null; save(); openLogin(); });
+    addEventListener('offline', () => { $('#sync-label').textContent = 'Offline · saved on this device'; });
     initScene();
+  }
+  async function syncSnapshot() {
+    const snapshot = await api('profile.get');
+    if (!snapshot) return;
+    state.profile = snapshot.profile; state.couple = snapshot.couple; state.tasks = snapshot.tasks || []; state.sessions = snapshot.sessions || [];
+    save(); render();
   }
   function openLogin() {
     if (state.profile) {
@@ -63,6 +90,22 @@
     $$('dialog').forEach(dialog => {
       $('.modal-close', dialog)?.addEventListener('click', () => dialog.close());
       dialog.addEventListener('click', event => { if (event.target === dialog && dialog.id !== 'login-dialog') dialog.close(); });
+    });
+  }
+  function bindPwa() {
+    const installButton = $('#install-app');
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => toast('Couldn’t prepare offline mode on this browser.'));
+    if (matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) installButton.hidden = true;
+    addEventListener('beforeinstallprompt', event => {
+      event.preventDefault(); installPrompt = event; installButton.hidden = false;
+    });
+    addEventListener('appinstalled', () => { installPrompt = null; installButton.hidden = true; toast('forUs is on your home screen.'); });
+    installButton.addEventListener('click', async () => {
+      if (!installPrompt) return toast('Use your browser menu and choose “Install app” or “Add to Home Screen”.');
+      installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === 'accepted') installButton.hidden = true;
+      installPrompt = null;
     });
   }
   function navigate(name) {

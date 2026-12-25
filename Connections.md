@@ -52,5 +52,6 @@ The six-character couple code is an invite credential. It is one-use and should 
 3. Add the database values to `backend/config.php`. Keep this file private; `backend/.htaccess` denies direct reads.
 4. Upload the entire project contents into `htdocs`, preserving the `backend`, `scripts`, and `styles` folders.
 5. Visit the site's HTTPS address. The frontend is configured to call `./backend/api.php`.
+6. Open Settings and choose **Install forUs**, or use the browser's install/add-to-home-screen command. The service worker caches the app shell for offline opening; API changes still need a connection, and authenticated API responses are never cached.
 
-Use the same site origin for the frontend and API. The API does not enable cross-origin access by default.
+Use the same site origin for the frontend and API. The API does not enable cross-origin access by default. PWAs and service workers require HTTPS (localhost is allowed for development).
