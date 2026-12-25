@@ -27,7 +27,7 @@
   const offline = () => !config.apiUrl;
   function setup() {
     $('#today-label').textContent = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()).toUpperCase();
-    bindNavigation(); bindTasks(); bindTimer(); bindConnect(); bindSettings(); bindProfile();
+    bindNavigation(); bindTasks(); bindTimer(); bindConnect(); bindSettings(); bindProfile(); bindDialogs();
     if (state.profile) { applyProfile(); render(); }
     else $('#login-dialog').showModal();
     initScene();
@@ -35,6 +35,12 @@
   function bindNavigation() {
     $$('[data-nav]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.nav)));
     $('#profile-button').addEventListener('click', () => navigate('settings'));
+  }
+  function bindDialogs() {
+    $$('dialog').forEach(dialog => {
+      $('.modal-close', dialog)?.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('click', event => { if (event.target === dialog && dialog.id !== 'login-dialog') dialog.close(); });
+    });
   }
   function navigate(name) {
     $$('.view').forEach(view => view.classList.toggle('active', view.id === `${name}-view`));
@@ -48,7 +54,7 @@
       const button = $('button[type="submit"],button:not([type])', event.currentTarget); button.disabled = true;
       const profile = { name: $('#login-name').value.trim(), email: $('#login-email').value.trim().toLowerCase(), device: $('#login-device').value.trim() };
       try {
-        const result = await api('auth.login', { ...profile, secretPhrase: $('#login-phrase').value });
+        const result = await api('auth.login', { ...profile, sharedQuestion: $('#login-question').value.trim(), sharedAnswer: $('#login-answer').value });
         if (result?.profile) Object.assign(profile, result.profile);
         state.profile = profile; state.tasks = result?.tasks || state.tasks; state.sessions = result?.sessions || state.sessions; save();
         $('#login-dialog').close(); applyProfile(); render(); toast(offline() ? 'Your space is ready.' : 'Welcome back.');
@@ -85,6 +91,13 @@
   }
   function openTask() { $('#task-due').value = ''; $('#task-dialog').showModal(); setTimeout(() => $('#task-title').focus(), 20); }
   async function taskAction(event) {
+    const deleteButton = event.target.closest('[data-task-delete]');
+    if (deleteButton) {
+      const taskId = deleteButton.dataset.taskDelete;
+      try { await api('tasks.delete', { taskId }); state.tasks = state.tasks.filter(item => item.id !== taskId); save(); render(); toast('Plan deleted.'); }
+      catch (e) { toast(`Couldn’t delete plan: ${e.message}`); }
+      return;
+    }
     const button = event.target.closest('[data-task-toggle]'); if (!button) return;
     const task = state.tasks.find(item => item.id === button.dataset.taskToggle); if (!task) return;
     const done = !task.done;
@@ -93,7 +106,7 @@
   }
   function taskMarkup(task) {
     const due = task.dueDate ? new Date(`${task.dueDate}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : task.owner || 'Us';
-    return `<div class="task-row"><button class="task-check ${task.done ? 'checked' : ''}" data-task-toggle="${escapeHtml(task.id)}" aria-label="${task.done ? 'Mark incomplete' : 'Mark complete'}">${task.done ? '<i class="fa-solid fa-check"></i>' : ''}</button><span class="task-title ${task.done ? 'done' : ''}">${escapeHtml(task.title)}</span><span class="task-meta">${escapeHtml(due)}</span></div>`;
+    return `<div class="task-row"><button class="task-check ${task.done ? 'checked' : ''}" data-task-toggle="${escapeHtml(task.id)}" aria-label="${task.done ? 'Mark incomplete' : 'Mark complete'}">${task.done ? '<i class="fa-solid fa-check"></i>' : ''}</button><span class="task-title ${task.done ? 'done' : ''}">${escapeHtml(task.title)}</span><span class="task-meta">${escapeHtml(due)}</span><button class="task-delete" data-task-delete="${escapeHtml(task.id)}" aria-label="Delete ${escapeHtml(task.title)}" title="Delete plan"><i class="fa-regular fa-trash-can"></i></button></div>`;
   }
   function renderTasks() {
     const recent = state.tasks.slice(0, 3);
@@ -128,7 +141,7 @@
     const sessions = state.sessions.filter(s => new Date(s.startedAt).getTime() >= weekAgo);
     const seconds = sessions.reduce((sum, s) => sum + (Number(s.durationSeconds) || 0), 0);
     const text = `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
-    $('#week-hours').innerHTML = `${Math.floor(seconds / 3600)}<span>h</span> ${Math.floor(seconds % 3600 / 60)}<span>m</span>`;
+    $('#week-hours').textContent = `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds % 3600 / 60)).padStart(2, '0')}`;
     $('#insight-week').textContent = text; $('#insight-sessions').textContent = String(sessions.length); $('#insight-tasks').textContent = String(state.tasks.filter(t => t.done).length);
   }
   function bindConnect() {

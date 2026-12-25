@@ -16,7 +16,7 @@ The frontend can fall back to local demo data while no endpoint is configured. C
 
 | Action | Parameters | Success data |
 | --- | --- | --- |
-| `auth.login` | `email`, `deviceId`, `name`, `device`, `secretPhrase` | `{ profile, couple?, tasks?, sessions? }` |
+| `auth.login` | `email`, `deviceId`, `name`, `device`, `sharedQuestion`, `sharedAnswer` | `{ profile, couple?, tasks?, sessions? }` |
 | `profile.get` | `email`, `deviceId` | `{ profile, couple, tasks, sessions }` |
 | `profile.save` | `email`, `deviceId`, `name` | `{ profile }` |
 | `couple.create` | `email`, `deviceId`, `name` | `{ code }` (six alphanumeric chars) |
