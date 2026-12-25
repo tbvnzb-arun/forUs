@@ -1,37 +1,56 @@
-# forUs API connections
+# forUs PHP API
 
-The frontend currently runs in local demo mode. Set `apiUrl` and `apiCode` in `scripts/config.js` to connect a deployed Google Apps Script web app. The frontend uses JSON POST requests with `action` and `apiCode` fields. The API code is also saved in browser storage when entered through setup; do not commit a real code or deployment secret.
+The frontend calls `backend/api.php` on the same origin. The PHP API uses PDO and the MySQL schema in `SCHEMA.sql`. Requests and responses are JSON.
 
-## Request and response envelope
+## Request shape
 
-Requests: `POST { "action": "...", "apiCode": "...", ... }` with `Content-Type: text/plain;charset=utf-8` to avoid a cross-origin preflight.
+All calls use `POST` with `Content-Type: application/json`.
 
-Success response: `{ "ok": true, "data": ... }`.
+```json
+{ "action": "tasks.list", "accessToken": "session-token", "taskId": "42" }
+```
 
-Error response: `{ "ok": false, "error": "Readable error message" }`.
+Successful response: `{ "ok": true, "data": { ... } }`.
 
-The frontend can fall back to local demo data while no endpoint is configured. Configure Apps Script to allow the frontend origin and return JSON from `doPost(e)`.
+Error response: `{ "ok": false, "error": "Readable message" }` with an appropriate HTTP status.
 
 ## Actions
 
-| Action | Parameters | Success data |
-| --- | --- | --- |
-| `auth.login` | `email`, `deviceId`, `name`, `device`, `sharedQuestion`, `sharedAnswer` | `{ profile, couple?, tasks?, sessions? }` |
-| `profile.get` | `email`, `deviceId` | `{ profile, couple, tasks, sessions }` |
-| `profile.save` | `email`, `deviceId`, `name` | `{ profile }` |
-| `couple.create` | `email`, `deviceId`, `name` | `{ code }` (six alphanumeric chars) |
-| `couple.join` | `email`, `deviceId`, `code` | `{ couple }` |
-| `tasks.list` | `email`, `deviceId` | `{ tasks: Task[] }` |
-| `tasks.add` | `email`, `deviceId`, `task` | `{ task }` |
-| `tasks.update` | `email`, `deviceId`, `taskId`, `patch` | `{ task }` |
-| `tasks.delete` | `email`, `deviceId`, `taskId` | `{ deleted: true }` |
-| `sessions.start` | `email`, `deviceId`, `session` | `{ session }` |
-| `sessions.stop` | `email`, `deviceId`, `sessionId`, `endedAt` | `{ session }` |
-| `sessions.list` | `email`, `deviceId`, `from`, `to` | `{ sessions: Session[] }` |
-| `data.export` | `email`, `deviceId` | `{ profile, couple, tasks, sessions }` |
-| `data.import` | `email`, `deviceId`, `data` | `{ imported: true }` |
-| `data.reset` | `email`, `deviceId` | `{ reset: true }` |
+| Action | Auth | Parameters | Data returned |
+| --- | --- | --- | --- |
+| `auth.login` | No | `email`, `name`, `device`, `sharedQuestion`, `sharedAnswer` | `accessToken`, `profile`, `couple`, `tasks`, `sessions` |
+| `auth.logout` | Yes | — | `loggedOut` |
+| `profile.get` | Yes | — | `profile`, `couple`, `tasks`, `sessions` |
+| `profile.save` | Yes | `name` | `profile` |
+| `couple.create` | Yes | — | `couple` including the six-character invite `code` |
+| `couple.join` | Yes | `code` | `couple` |
+| `tasks.list` | Yes | — | `tasks[]` |
+| `tasks.add` | Yes | `task: { title, owner, dueDate }` | `task` |
+| `tasks.update` | Yes | `taskId`, `patch: { done }` | `task` |
+| `tasks.delete` | Yes | `taskId` | `deleted` |
+| `sessions.start` | Yes | `session: { taskId?, taskTitle?, note? }` | `session` |
+| `sessions.stop` | Yes | `sessionId` | `sessionId`, `stopped` |
+| `sessions.list` | Yes | optional `from`, `to` dates | `sessions[]` |
+| `data.export` | Yes | — | `profile`, `couple`, `tasks`, `sessions` |
+| `data.import` | Yes | `data: { tasks[], sessions[] }` | `imported` |
+| `data.reset` | Yes | — | `reset` |
 
-`Task`: `{ id, title, owner, dueDate, done, createdAt }`. `Session`: `{ id, taskId, taskTitle, note, startedAt, endedAt, durationSeconds }`.
+`Task` uses `{ id, title, owner, dueDate, done, createdAt }`. `Session` uses `{ id, taskId, taskTitle, note, startedAt, endedAt, durationSeconds }`.
 
-All actions should validate `apiCode` and the caller identity. The code above describes the frontend contract; Apps Script implementation and deployment URL are not included yet.
+## Tenant isolation
+
+The browser receives a cryptographically random bearer token at login. PHP stores only its SHA-256 hash, expires sessions after the configured number of days, and resolves the user from that token on every authenticated request. The client never supplies an authoritative user or couple ID.
+
+Tasks and focus sessions are queried by the authenticated user and, for shared records, that user's couple membership. Couple membership is unique per user, and a couple accepts at most two members. Task deletion is limited to its creator; task completion is limited to its creator or assignee. Login answers are stored with PHP's password hash and verified server-side. Login failures are rate limited by email and source IP.
+
+The six-character couple code is an invite credential. It is one-use and should be shared privately. The shared question and answer are not sent in subsequent requests. The first successful login for an unused email creates that account; later logins must provide the same question and a matching answer.
+
+## InfinityFree setup
+
+1. In the InfinityFree control panel, create a MySQL database and copy its host, database name, username, and password.
+2. Open phpMyAdmin for that database and import `SCHEMA.sql`.
+3. Add the database values to `backend/config.php`. Keep this file private; `backend/.htaccess` denies direct reads.
+4. Upload the entire project contents into `htdocs`, preserving the `backend`, `scripts`, and `styles` folders.
+5. Visit the site's HTTPS address. The frontend is configured to call `./backend/api.php`.
+
+Use the same site origin for the frontend and API. The API does not enable cross-origin access by default.

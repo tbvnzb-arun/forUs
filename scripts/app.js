@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const KEY = 'forus.v1';
-  const config = window.FORUS_CONFIG || { apiUrl: '', apiCode: '', demoMode: true };
+  const config = window.FORUS_CONFIG || { apiUrl: './backend/api.php' };
   const initial = { profile: null, couple: null, tasks: [], sessions: [], activeSession: null };
   let state = readState();
   let filter = 'all';
@@ -9,6 +9,7 @@
   let remaining = duration;
   let timerId = null;
   let toastId;
+  let activeRequests = 0;
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -16,21 +17,43 @@
   function readState() { try { return { ...initial, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { ...initial }; } }
   function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
   function toast(message) { const node = $('#toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toastId); toastId = setTimeout(() => node.classList.remove('show'), 2600); }
-  function deviceId() { let id = localStorage.getItem('forus.deviceId'); if (!id) { id = (crypto.randomUUID ? crypto.randomUUID() : `device-${Date.now()}-${Math.random().toString(36).slice(2)}`); localStorage.setItem('forus.deviceId', id); } return id; }
   async function api(action, payload = {}) {
     if (!config.apiUrl) return null;
-    const response = await fetch(config.apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, apiCode: config.apiCode || localStorage.getItem('forus.apiCode') || '', email: state.profile?.email || payload.email, deviceId: deviceId(), ...payload }) });
-    const body = await response.json();
-    if (!response.ok || body.ok === false) throw new Error(body.error || `Request failed (${response.status})`);
-    return body.data ?? body;
+    const accessToken = localStorage.getItem('forus.accessToken');
+    if (action !== 'auth.login' && !accessToken) throw new Error('Please sign in again.');
+    activeRequests++;
+    const indicator = $('#network-heart');
+    indicator.hidden = false;
+    try {
+      const response = await fetch(config.apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...(accessToken ? { accessToken } : {}), ...payload }) });
+      const body = await response.json();
+      if (!response.ok || body.ok === false) throw new Error(body.error || `Request failed (${response.status})`);
+      return body.data ?? body;
+    } finally {
+      activeRequests--;
+      indicator.hidden = activeRequests === 0;
+    }
   }
   const offline = () => !config.apiUrl;
   function setup() {
     $('#today-label').textContent = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()).toUpperCase();
     bindNavigation(); bindTasks(); bindTimer(); bindConnect(); bindSettings(); bindProfile(); bindDialogs();
-    if (state.profile) { applyProfile(); render(); }
-    else $('#login-dialog').showModal();
+    if (state.profile && localStorage.getItem('forus.accessToken')) {
+      applyProfile(); render();
+      api('profile.get').then(snapshot => {
+        if (!snapshot) return;
+        state.profile = snapshot.profile; state.couple = snapshot.couple; state.tasks = snapshot.tasks || []; state.sessions = snapshot.sessions || []; save(); render();
+      }).catch(() => { localStorage.removeItem('forus.accessToken'); state.profile = null; save(); openLogin(); });
+    } else openLogin();
     initScene();
+  }
+  function openLogin() {
+    if (state.profile) {
+      $('#login-name').value = state.profile.name || '';
+      $('#login-email').value = state.profile.email || '';
+      $('#login-device').value = state.profile.device || '';
+    }
+    $('#login-dialog').showModal();
   }
   function bindNavigation() {
     $$('[data-nav]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.nav)));
@@ -55,16 +78,17 @@
       const profile = { name: $('#login-name').value.trim(), email: $('#login-email').value.trim().toLowerCase(), device: $('#login-device').value.trim() };
       try {
         const result = await api('auth.login', { ...profile, sharedQuestion: $('#login-question').value.trim(), sharedAnswer: $('#login-answer').value });
+        if (result?.accessToken) localStorage.setItem('forus.accessToken', result.accessToken);
         if (result?.profile) Object.assign(profile, result.profile);
-        state.profile = profile; state.tasks = result?.tasks || state.tasks; state.sessions = result?.sessions || state.sessions; save();
+        state.profile = profile; state.couple = result?.couple || null; state.tasks = result?.tasks || []; state.sessions = result?.sessions || []; save();
         $('#login-dialog').close(); applyProfile(); render(); toast(offline() ? 'Your space is ready.' : 'Welcome back.');
       } catch (error) { toast(`Couldn’t connect: ${error.message}`); }
       finally { button.disabled = false; }
     });
     $('#save-profile').addEventListener('click', async () => {
-      const name = $('#name-field').value.trim(), email = $('#email-field').value.trim().toLowerCase();
-      if (!name || !email) return toast('Add your name and email first.');
-      try { await api('profile.save', { name, email }); state.profile = { ...state.profile, name, email }; save(); applyProfile(); toast('Details saved.'); }
+      const name = $('#name-field').value.trim();
+      if (!name) return toast('Add your name first.');
+      try { await api('profile.save', { name }); state.profile = { ...state.profile, name }; save(); applyProfile(); toast('Details saved.'); }
       catch (e) { toast(`Couldn’t save: ${e.message}`); }
     });
   }
@@ -146,14 +170,14 @@
   }
   function bindConnect() {
     $('#connect-button').addEventListener('click', () => $('#connect-dialog').showModal()); $('#settings-connect').addEventListener('click', () => $('#connect-dialog').showModal());
-    $('#create-space').addEventListener('click', async () => { try { const result = await api('couple.create'); const code = result?.code || Math.random().toString(36).slice(2, 8).toUpperCase(); state.couple = { ...(state.couple || {}), code }; save(); render(); toast('Your couple code is ready to share.'); } catch (e) { toast(`Couldn’t create code: ${e.message}`); } });
+    $('#create-space').addEventListener('click', async () => { try { const result = await api('couple.create'); state.couple = result?.couple || null; save(); render(); toast('Your couple code is ready to share.'); } catch (e) { toast(`Couldn’t create code: ${e.message}`); } });
     $('#copy-code').addEventListener('click', async () => { try { await navigator.clipboard.writeText(state.couple.code); toast('Code copied. Send it to your person.'); } catch { toast(`Your code is ${state.couple.code}`); } });
     $('#connect-form').addEventListener('submit', async event => { if (event.submitter?.value !== 'connect') return; event.preventDefault(); const code = $('#couple-code').value.trim().toUpperCase(); if (!/^[A-Z0-9]{6}$/.test(code)) return toast('Enter a six character code.'); try { const result = await api('couple.join', { code }); state.couple = result?.couple || { code, connected: true }; save(); $('#connect-dialog').close(); $('#couple-code').value = ''; render(); toast('Your spaces are connected.'); } catch (e) { toast(`Couldn’t connect: ${e.message}`); } });
   }
   function bindSettings() {
     $('#export-button').addEventListener('click', async () => { let data = { version: 1, exportedAt: new Date().toISOString(), ...state }; try { const result = await api('data.export'); if (result) data = { version: 1, exportedAt: new Date().toISOString(), ...result }; } catch (e) { toast(`Using local copy: ${e.message}`); } const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }); const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `forus-${new Date().toISOString().slice(0, 10)}.json`; link.click(); URL.revokeObjectURL(link.href); });
     $('#import-file').addEventListener('change', async event => { const file = event.target.files?.[0]; if (!file) return; try { const imported = JSON.parse(await file.text()); if (!Array.isArray(imported.tasks) || !Array.isArray(imported.sessions)) throw new Error('This file does not look like a forUs export.'); await api('data.import', { data: imported }); state = { ...state, ...imported }; save(); render(); toast('Your data is back.'); } catch (e) { toast(`Couldn’t import: ${e.message}`); } finally { event.target.value = ''; } });
-    $('#reset-data').addEventListener('click', async () => { if (!confirm('Reset your forUs data on this device? This cannot be undone.')) return; try { await api('data.reset'); localStorage.removeItem(KEY); state = { ...initial }; $('#login-dialog').showModal(); toast('Local data reset.'); } catch (e) { toast(`Couldn’t reset: ${e.message}`); } });
+    $('#reset-data').addEventListener('click', async () => { if (!confirm('Delete the plans you created and your focus history from forUs? Your account and couple connection will remain. This cannot be undone.')) return; try { await api('data.reset'); localStorage.removeItem(KEY); localStorage.removeItem('forus.accessToken'); state = { ...initial }; openLogin(); toast('Your data was reset.'); } catch (e) { toast(`Couldn’t reset: ${e.message}`); } });
   }
   function initScene() {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
